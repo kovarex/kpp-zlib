@@ -1,0 +1,22 @@
+// zlib, converted to kpp from upstream's release by kpp's converter (README.md). A scoped library (kpp's
+// design.md 16): a program writes its names zlib::deflate, zlib::Z_OK, zlib::z_stream. Its C functions keep
+// their C names, which C code that uses zlib calls, through include/'s zlib.h. `kpp --test` here runs its tests.
+void build(Project& project)
+{
+  Library& zlib = project.library("zlib");
+  zlib.version = "1.3.2";
+  zlib.revision = 1;
+  zlib.license = "Zlib AND Apache-2.0 WITH LLVM-exception";
+  zlib.summary = "zlib 1.3.2, the deflate and gzip compression library, converted to kpp";
+  zlib.homepage = "https://zlib.net";
+  zlib.repository = "https://github.com/kovarex/kpp-zlib";
+  zlib.author("Jean-loup Gailly");
+  zlib.author("Mark Adler");
+  zlib.upstream("zlib", "1.3.2", "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz",
+                "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16");
+  zlib.converter = "0.2.2125";
+  zlib.targets({Platform::Windows, Platform::Linux, Platform::FreeBSD});
+  zlib.root("src");
+  zlib.cInclude("include");
+  zlib.test("tests");
+}

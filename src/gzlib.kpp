@@ -1,0 +1,665 @@
+/* gzlib.c -- zlib functions common to reading and writing gzip files
+ * Copyright (C) 2004-2026 Mark Adler
+ * For conditions of distribution and use, see copyright notice in zlib.h
+ */
+
+/* Reset gzip file state */
+private  void gz_reset(gz_statep state) {
+    state->x.have = 0;              /* no output data available */
+    if (state->mode == 7247) {   /* for reading ... */
+        state->eof = 0;             /* not at end of file */
+        state->past = 0;            /* have not read past end yet */
+        state->how = 0;          /* look for gzip header */
+        state->junk = -1;           /* mark first member */
+    }
+    else                            /* for writing ... */
+        state->reset = 0;           /* no deflateReset pending */
+    state->again = 0;               /* no stalled i/o yet */
+    state->skip = 0;                /* no seek request pending */
+    gz_error(state, Z_OK, nullptr);    /* clear error */
+    state->x.pos = 0;               /* no uncompressed data yet */
+    state->strm.avail_in = 0;       /* no input data yet */
+}
+
+/* Open a gzip file either by name or file descriptor. */
+private  gzFile gz_open(const void *path, int fd, const char *mode) {
+    gz_statep state;
+    z_size_t len;
+    int oflag = 0;
+    int exclusive = 0;
+
+    /* check input */
+    if (path == nullptr || mode == nullptr)
+        return nullptr;
+
+    /* allocate gzFile structure to return */
+    state = (gz_statep)malloc(sizeof(gz_state));
+    if (state == nullptr)
+        return nullptr;
+    state->size = 0;            /* no buffers allocated yet */
+    state->want = 8192;    /* requested buffer size */
+    state->err = Z_OK;          /* no error yet */
+    state->msg = nullptr;          /* no error message yet */
+
+    /* interpret mode */
+    state->mode = 0;
+    state->level = Z_DEFAULT_COMPRESSION;
+    state->strategy = Z_DEFAULT_STRATEGY;
+    state->direct = 0;
+    while (*mode) {
+        if (*mode >= '0' && *mode <= '9')
+            state->level = *mode - '0';
+        else
+            switch (*mode) {
+            case 'r':
+                state->mode = 7247;
+            case 'w':
+                state->mode = 31153;
+            case 'a':
+                state->mode = 1;
+            case '+':       /* can't read and write at the same time */
+                free(state);
+                return nullptr;
+            case 'b':       /* ignore -- will request binary anyway */
+            case 'x':
+                exclusive = 1;
+            case 'f':
+                state->strategy = Z_FILTERED;
+            case 'h':
+                state->strategy = Z_HUFFMAN_ONLY;
+            case 'R':
+                state->strategy = Z_RLE;
+            case 'F':
+                state->strategy = Z_FIXED;
+            case 'G':
+                state->direct = -1;
+            case 'T':
+                state->direct = 1;
+            default:        /* could consider as an error, but just ignore */
+                ;
+            }
+        mode++;
+    }
+
+    /* must provide an "r", "w", or "a" */
+    if (state->mode == 0) {
+        free(state);
+        return nullptr;
+    }
+
+    /* direct is 0, 1 if "T", or -1 if "G" (last "G" or "T" wins) */
+    if (state->mode == 7247) {
+        if (state->direct == 1) {
+            /* can't force a transparent read */
+            free(state);
+            return nullptr;
+        }
+        if (state->direct == 0)
+            /* default when reading is auto-detect of gzip vs. transparent --
+               start with a transparent assumption in case of an empty file */
+            state->direct = 1;
+    }
+    else if (state->direct == -1) {
+        /* "G" has no meaning when writing -- disallow it */
+        free(state);
+        return nullptr;
+    }
+    /* if reading, direct == 1 for auto-detect, -1 for gzip only; if writing or
+       appending, direct == 0 for gzip, 1 for transparent (copy in to out) */
+
+    /* save the path name for error messages */
+if constexpr (config::platform == Platform::Windows)
+{
+      if (fd == -2)
+          len = wcstombs(nullptr, (const wchar_t*)path, 0);
+      else
+          len = strlen((const char *)path);
+}
+if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+  len = strlen((const char *)path);
+    state->path = (char *)malloc(len + 1);
+    if (state->path == nullptr) {
+        free(state);
+        return nullptr;
+    }
+if constexpr (config::platform == Platform::Windows)
+{
+      if (fd == -2) {
+          if (len)
+              wcstombs(state->path, (const wchar_t*)path, len + 1);
+          else
+              *(state->path) = 0;
+      }
+      else
+      {
+          (void)snprintf(state->path, len + 1, "%s", (const char *)path);
+      }
+}
+if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+{
+      {
+          (void)snprintf(state->path, len + 1, "%s", (const char *)path);
+      }
+}
+
+    /* compute the flags for open() */
+    if constexpr (config::platform == Platform::Windows)
+    {
+      oflag |=
+          O_BINARY |
+          (state->mode == 7247 ?
+           O_RDONLY :
+           (O_WRONLY | O_CREAT |
+            (exclusive ? O_EXCL : 0) |
+            (state->mode == 31153 ?
+             O_TRUNC :
+             O_APPEND)));
+    }
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+    {
+      oflag |=
+          (state->mode == 7247 ?
+           O_RDONLY :
+           (O_WRONLY | O_CREAT |
+            (exclusive ? O_EXCL : 0) |
+            (state->mode == 31153 ?
+             O_TRUNC :
+             O_APPEND)));
+    }
+
+    /* open the file with the appropriate flags (or just use fd) */
+    if constexpr (config::platform == Platform::Windows)
+    {
+      if (fd == -1)
+          state->fd = open((const char *)path, oflag, 0666);
+      else if (fd == -2)
+          state->fd = _wopen((const wchar_t*)path, oflag, _S_IREAD | _S_IWRITE);
+      else {
+          state->fd = fd;
+      }
+    }
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+    {
+      if (fd == -1)
+          state->fd = open((const char *)path, oflag, 0666);
+      else {
+          state->fd = fd;
+      }
+    }
+    if (state->fd == -1) {
+        free(state->path);
+        free(state);
+        return nullptr;
+    }
+    if (state->mode == 1) {
+        if constexpr (config::platform == Platform::Windows)
+          _lseeki64(state->fd, 0, 2);
+        if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+          lseek(state->fd, 0, 2);
+  /* so gzoffset() is correct */
+        state->mode = 31153;         /* simplify later checks */
+    }
+
+    /* save the current position for rewinding (only if reading) */
+    if (state->mode == 7247) {
+        if constexpr (config::platform == Platform::Windows)
+          state->start = _lseeki64(state->fd, 0, 1);
+        if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+          state->start = lseek(state->fd, 0, 1);
+        if (state->start == -1) state->start = 0;
+    }
+
+    /* initialize stream */
+    gz_reset(state);
+
+    /* return stream */
+    return (gzFile)state;
+}
+
+/* -- see zlib.h -- */
+extern "C" gzFile  gzopen(const char *path, const char *mode) {
+    return gz_open(path, -1, mode);
+}
+
+/* -- see zlib.h -- */
+extern "C" gzFile  gzopen64(const char *path, const char *mode) {
+    return gz_open(path, -1, mode);
+}
+
+/* -- see zlib.h -- */
+extern "C" gzFile  gzdopen(int fd, const char *mode) {
+    char *path;         /* identifier for error messages */
+    gzFile gz;
+
+    if (fd == -1 || (path = (char *)malloc(7 + 3 * sizeof(int))) == nullptr)
+        return nullptr;
+    (void)snprintf(path, 7 + 3 * sizeof(int), "<fd:%d>", fd);
+    gz = gz_open(path, fd, mode);
+    free(path);
+    return gz;
+}
+
+/* -- see zlib.h -- */
+if constexpr (config::platform == Platform::Windows)
+{
+  extern "C" gzFile  gzopen_w(const wchar_t *path, const char *mode) {
+      return gz_open(path, -2, mode);
+  }
+}
+
+/* -- see zlib.h -- */
+extern "C" int  gzbuffer(gzFile file, unsigned size) {
+    gz_statep state;
+
+    /* get internal structure and check integrity */
+    if (file == nullptr)
+        return -1;
+    state = (gz_statep)file;
+    if (state->mode != 7247 && state->mode != 31153)
+        return -1;
+
+    /* make sure we haven't already allocated memory */
+    if (state->size != 0)
+        return -1;
+
+    /* check and set requested size */
+    if ((size << 1) < size)
+        return -1;              /* need to be able to double it */
+    if (size < 8)
+        size = 8;               /* needed to behave well with flushing */
+    state->want = size;
+    return 0;
+}
+
+/* -- see zlib.h -- */
+extern "C" int  gzrewind(gzFile file) {
+    gz_statep state;
+
+    /* get internal structure */
+    if (file == nullptr)
+        return -1;
+    state = (gz_statep)file;
+
+    /* check that we're reading and that there's no error */
+    if (state->mode != 7247 ||
+            (state->err != Z_OK && state->err != Z_BUF_ERROR))
+        return -1;
+
+    /* back up and start over */
+    if constexpr (config::platform == Platform::Windows)
+    {
+      if (_lseeki64(state->fd, state->start, 0) == -1)
+          return -1;
+    }
+
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+    {
+      if (lseek(state->fd, state->start, 0) == -1)
+          return -1;
+    }
+
+    gz_reset(state);
+    return 0;
+}
+
+/* -- see zlib.h -- */
+if constexpr (config::platform == Platform::Windows)
+{
+  extern "C" __int64  gzseek64(gzFile file, __int64 offset, int whence) {
+      unsigned n;
+      __int64 ret;
+      gz_statep state;
+
+      /* get internal structure and check integrity */
+      if (file == nullptr)
+          return -1;
+      state = (gz_statep)file;
+      if (state->mode != 7247 && state->mode != 31153)
+          return -1;
+
+      /* check that there's no error */
+      if (state->err != Z_OK && state->err != Z_BUF_ERROR)
+          return -1;
+
+      /* can only seek from start or relative to current position */
+      if (whence != 0 && whence != 1)
+          return -1;
+
+      /* normalize offset to a SEEK_CUR specification */
+      if (whence == 0)
+          offset -= state->x.pos;
+      else {
+          offset += state->past ? 0 : state->skip;
+          state->skip = 0;
+      }
+
+      /* if within raw area while reading, just go there */
+      if (state->mode == 7247 && state->how == 1 &&
+              state->x.pos + offset >= 0) {
+          ret = _lseeki64(state->fd, offset - (__int64)state->x.have, 1);
+          if (ret == -1)
+              return -1;
+          state->x.have = 0;
+          state->eof = 0;
+          state->past = 0;
+          state->skip = 0;
+          gz_error(state, Z_OK, nullptr);
+          state->strm.avail_in = 0;
+          state->x.pos += offset;
+          return state->x.pos;
+      }
+
+      /* calculate skip amount, rewinding if needed for back seek when reading */
+      if (offset < 0) {
+          if (state->mode != 7247)         /* writing -- can't go backwards */
+              return -1;
+          offset += state->x.pos;
+          if (offset < 0)                     /* before start of file! */
+              return -1;
+          if (gzrewind(file) == -1)           /* rewind, then skip to offset */
+              return -1;
+      }
+
+      /* if reading, skip what's in output buffer (one less gzgetc() check) */
+      if (state->mode == 7247) {
+          n = (sizeof(int) == sizeof(__int64) && (state->x.have) > gz_intmax()) || (__int64)state->x.have > offset ?
+              (unsigned)offset : state->x.have;
+          state->x.have -= n;
+          state->x.next += n;
+          state->x.pos += n;
+          offset -= n;
+      }
+
+      /* request skip (if not zero) */
+      state->skip = offset;
+      return state->x.pos + offset;
+  }
+}
+
+if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+{
+  extern "C" long long  gzseek64(gzFile file, long long offset, int whence) {
+      unsigned n;
+      long long ret;
+      gz_statep state;
+
+      /* get internal structure and check integrity */
+      if (file == nullptr)
+          return -1;
+      state = (gz_statep)file;
+      if (state->mode != 7247 && state->mode != 31153)
+          return -1;
+
+      /* check that there's no error */
+      if (state->err != Z_OK && state->err != Z_BUF_ERROR)
+          return -1;
+
+      /* can only seek from start or relative to current position */
+      if (whence != 0 && whence != 1)
+          return -1;
+
+      /* normalize offset to a SEEK_CUR specification */
+      if (whence == 0)
+          offset -= state->x.pos;
+      else {
+          offset += state->past ? 0 : state->skip;
+          state->skip = 0;
+      }
+
+      /* if within raw area while reading, just go there */
+      if (state->mode == 7247 && state->how == 1 &&
+              state->x.pos + offset >= 0) {
+          ret = lseek(state->fd, offset - (long long)state->x.have, 1);
+          if (ret == -1)
+              return -1;
+          state->x.have = 0;
+          state->eof = 0;
+          state->past = 0;
+          state->skip = 0;
+          gz_error(state, Z_OK, nullptr);
+          state->strm.avail_in = 0;
+          state->x.pos += offset;
+          return state->x.pos;
+      }
+
+      /* calculate skip amount, rewinding if needed for back seek when reading */
+      if (offset < 0) {
+          if (state->mode != 7247)         /* writing -- can't go backwards */
+              return -1;
+          offset += state->x.pos;
+          if (offset < 0)                     /* before start of file! */
+              return -1;
+          if (gzrewind(file) == -1)           /* rewind, then skip to offset */
+              return -1;
+      }
+
+      /* if reading, skip what's in output buffer (one less gzgetc() check) */
+      if (state->mode == 7247) {
+          n = (sizeof(int) == sizeof(long long) && (state->x.have) > gz_intmax()) || (long long)state->x.have > offset ?
+              (unsigned)offset : state->x.have;
+          state->x.have -= n;
+          state->x.next += n;
+          state->x.pos += n;
+          offset -= n;
+      }
+
+      /* request skip (if not zero) */
+      state->skip = offset;
+      return state->x.pos + offset;
+  }
+}
+
+/* -- see zlib.h -- */
+extern "C" long long  gzseek(gzFile file, long long offset, int whence) {
+  when (config::platform == Platform::Windows) __int64 ret;
+  when (config::platform == Platform::Linux || config::platform == Platform::FreeBSD) long long ret;
+
+    if constexpr (config::platform == Platform::Windows)
+    {
+      ret = gzseek64(file, (__int64)offset, whence);
+    }
+
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+    {
+      ret = gzseek64(file, (long long)offset, whence);
+    }
+
+    return ret == (long long)ret ? (long long)ret : -1;
+}
+
+/* -- see zlib.h -- */
+if constexpr (config::platform == Platform::Windows)
+{
+  extern "C" __int64  gztell64(gzFile file) {
+      gz_statep state;
+
+      /* get internal structure and check integrity */
+      if (file == nullptr)
+          return -1;
+      state = (gz_statep)file;
+      if (state->mode != 7247 && state->mode != 31153)
+          return -1;
+
+      /* return position */
+      return state->x.pos + (state->past ? 0 : state->skip);
+  }
+}
+
+if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+{
+  extern "C" long long  gztell64(gzFile file) {
+      gz_statep state;
+
+      /* get internal structure and check integrity */
+      if (file == nullptr)
+          return -1;
+      state = (gz_statep)file;
+      if (state->mode != 7247 && state->mode != 31153)
+          return -1;
+
+      /* return position */
+      return state->x.pos + (state->past ? 0 : state->skip);
+  }
+}
+
+/* -- see zlib.h -- */
+extern "C" long long  gztell(gzFile file) {
+  when (config::platform == Platform::Windows) __int64 ret;
+  when (config::platform == Platform::Linux || config::platform == Platform::FreeBSD) long long ret;
+
+    ret = gztell64(file);
+    return ret == (long long)ret ? (long long)ret : -1;
+}
+
+/* -- see zlib.h -- */
+if constexpr (config::platform == Platform::Windows)
+{
+  extern "C" __int64  gzoffset64(gzFile file) {
+      __int64 offset;
+      gz_statep state;
+
+      /* get internal structure and check integrity */
+      if (file == nullptr)
+          return -1;
+      state = (gz_statep)file;
+      if (state->mode != 7247 && state->mode != 31153)
+          return -1;
+
+      /* compute and return effective offset in file */
+      offset = _lseeki64(state->fd, 0, 1);
+      if (offset == -1)
+          return -1;
+      if (state->mode == 7247)             /* reading */
+          offset -= state->strm.avail_in;     /* don't count buffered input */
+      return offset;
+  }
+}
+
+if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+{
+  extern "C" long long  gzoffset64(gzFile file) {
+      long long offset;
+      gz_statep state;
+
+      /* get internal structure and check integrity */
+      if (file == nullptr)
+          return -1;
+      state = (gz_statep)file;
+      if (state->mode != 7247 && state->mode != 31153)
+          return -1;
+
+      /* compute and return effective offset in file */
+      offset = lseek(state->fd, 0, 1);
+      if (offset == -1)
+          return -1;
+      if (state->mode == 7247)             /* reading */
+          offset -= state->strm.avail_in;     /* don't count buffered input */
+      return offset;
+  }
+}
+
+/* -- see zlib.h -- */
+extern "C" long long  gzoffset(gzFile file) {
+  when (config::platform == Platform::Windows) __int64 ret;
+  when (config::platform == Platform::Linux || config::platform == Platform::FreeBSD) long long ret;
+
+    ret = gzoffset64(file);
+    return ret == (long long)ret ? (long long)ret : -1;
+}
+
+/* -- see zlib.h -- */
+extern "C" int  gzeof(gzFile file) {
+    gz_statep state;
+
+    /* get internal structure and check integrity */
+    if (file == nullptr)
+        return 0;
+    state = (gz_statep)file;
+    if (state->mode != 7247 && state->mode != 31153)
+        return 0;
+
+    /* return end-of-file state */
+    return state->mode == 7247 ? state->past : 0;
+}
+
+/* -- see zlib.h -- */
+extern "C" const char *  gzerror(gzFile file, int *errnum) {
+    gz_statep state;
+
+    /* get internal structure and check integrity */
+    if (file == nullptr)
+        return nullptr;
+    state = (gz_statep)file;
+    if (state->mode != 7247 && state->mode != 31153)
+        return nullptr;
+
+    /* return error information */
+    if (errnum != nullptr)
+        *errnum = state->err;
+    return state->err == Z_MEM_ERROR ? "out of memory" :
+                                       (state->msg == nullptr ? "" : state->msg);
+}
+
+/* -- see zlib.h -- */
+extern "C" void  gzclearerr(gzFile file) {
+    gz_statep state;
+
+    /* get internal structure and check integrity */
+    if (file == nullptr)
+        return;
+    state = (gz_statep)file;
+    if (state->mode != 7247 && state->mode != 31153)
+        return;
+
+    /* clear error and end-of-file */
+    if (state->mode == 7247) {
+        state->eof = 0;
+        state->past = 0;
+    }
+    gz_error(state, Z_OK, nullptr);
+}
+
+/* Create an error message in allocated memory and set state->err and
+   state->msg accordingly.  Free any previous error message already there.  Do
+   not try to free or allocate space if the error is Z_MEM_ERROR (out of
+   memory).  Simply save the error message as a static string.  If there is an
+   allocation failure constructing the error message, then convert the error to
+   out of memory. */
+extern "C" void  gz_error(gz_statep state, int err, const char *msg) {
+    /* free previously allocated message and clear */
+    if (state->msg != nullptr) {
+        if (state->err != Z_MEM_ERROR)
+            free(state->msg);
+        state->msg = nullptr;
+    }
+
+    /* if fatal, set state->x.have to 0 so that the gzgetc() macro fails */
+    if (err != Z_OK && err != Z_BUF_ERROR && !state->again)
+        state->x.have = 0;
+
+    /* set error code, and if no message, then done */
+    state->err = err;
+    if (msg == nullptr)
+        return;
+
+    /* for an out of memory error, return literal string when requested */
+    if (err == Z_MEM_ERROR)
+        return;
+
+    /* construct error message with path */
+    if ((state->msg = (char *)malloc(strlen(state->path) + strlen(msg) + 3)) ==
+            nullptr) {
+        state->err = Z_MEM_ERROR;
+        return;
+    }
+    (void)snprintf(state->msg, strlen(state->path) + strlen(msg) + 3,
+                   "%s%s%s", state->path, ": ", msg);
+}
+
+/* portably return maximum value for an int (when limits.h presumed not
+   available) -- we need to do this to cover cases where 2's complement not
+   used, since C standard permits 1's complement and sign-bit representations,
+   otherwise we could just use ((unsigned)-1) >> 1 */
+extern "C" unsigned  gz_intmax(void) {
+    return INT_MAX;
+}

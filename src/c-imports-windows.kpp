@@ -1,0 +1,3 @@
+requires config::platform == Platform::Windows;
+extern "C" import "io.h";
+extern "C" import "sys/stat.h";

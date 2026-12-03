@@ -1,0 +1,131 @@
+// zlib's interface as a kpp program calls it, its names bare here (the library's own tests) where a program writes
+// zlib::deflate: the checksums against their published check values, deflate's bytes for a short text against C
+// zlib's (Python's zlib.compress), and round trips through compress2 and uncompress, deflate and inflate (zlib and
+// gzip streams) and the gz* file functions. The port's full check is the differential harness of tests/harness/
+// (README.md).
+
+// n bytes of text-like content: words of a few letters, so that every level finds matches.
+std::Vector<u8> zlibSample(i32 n)
+{
+  std::Vector<u8> out;
+  const char* words[] = {"inserter ", "belt ", "iron-plate ", "copper ", "=", "{", "}\n", "0", "1"};
+  u32 state = 12345;
+  while (i32(out.size()) < n)
+  {
+    state = state * 1103515245 + 12345;
+    for (const char* c = words[(state >> 16) % 9]; *c != 0 && i32(out.size()) < n; ++c)
+      out.push_back(u8(*c));
+  }
+  return out;
+}
+
+test checkValues
+{
+  const char* digits = "123456789";
+  check(crc32(0, reinterpret_cast<const Bytef*>(digits), 9) == 0xcbf43926);
+  check(adler32(1, reinterpret_cast<const Bytef*>("Wikipedia"), 9) == 0x11e60398);
+  check(std::String(zlibVersion()) == "1.3.2");
+}
+
+test deflateBytesOfHello
+{
+  Bytef out[64];
+  uLongf length = 64;
+  require(compress2(out, &length, reinterpret_cast<const Bytef*>("hello"), 5, 6) == Z_OK);
+  const u8 expected[] = {0x78, 0x9c, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00, 0x06, 0x2c, 0x02, 0x15};
+  require(length == 13);
+  for (i32 i = 0; i < 13; ++i)
+    check(out[i] == expected[i]);
+}
+
+test compressAndUncompressAtEachLevel
+{
+  std::Vector<u8> sample = zlibSample(100000);
+  for (i32 level = 0; level <= 9; ++level)
+  {
+    std::Vector<u8> packed(compressBound(sample.size()));
+    uLongf packedLength = packed.size();
+    require(compress2(packed.data(), &packedLength, sample.data(), sample.size(), level) == Z_OK);
+    check(level == 0 || packedLength < sample.size() / 3);
+    std::Vector<u8> unpacked(sample.size());
+    uLongf unpackedLength = unpacked.size();
+    require(uncompress(unpacked.data(), &unpackedLength, packed.data(), packedLength) == Z_OK);
+    require(unpackedLength == sample.size());
+    check(unpacked == sample);
+  }
+}
+
+test gzipStreamInPieces
+{
+  std::Vector<u8> sample = zlibSample(70000);
+  z_stream deflater;
+  require(deflateInit2(&deflater, Z_BEST_COMPRESSION, Z_DEFLATED, 31, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+  std::Vector<u8> packed(deflateBound(&deflater, sample.size()));
+  deflater.next_out = packed.data();
+  deflater.avail_out = packed.size();
+  for (usize at = 0; at < sample.size(); at += 1000) // fed a thousand bytes at a time
+  {
+    deflater.next_in = sample.data() + at;
+    deflater.avail_in = std::min<usize>(1000, sample.size() - at);
+    require(deflate(&deflater, at + 1000 >= sample.size() ? Z_FINISH : Z_NO_FLUSH) != Z_STREAM_ERROR);
+  }
+  require(deflater.avail_in == 0);
+  usize packedLength = deflater.total_out;
+  require(deflateEnd(&deflater) == Z_OK);
+  check(packed[0] == 0x1f && packed[1] == 0x8b && packed[2] == 8); // a gzip header
+
+  z_stream inflater;
+  require(inflateInit2(&inflater, 47) == Z_OK); // (a zlib or gzip header, found by inflate)
+  std::Vector<u8> unpacked(sample.size());
+  inflater.next_in = packed.data();
+  inflater.avail_in = packedLength;
+  i32 result = Z_OK;
+  for (usize at = 0; result == Z_OK; at += 777) // drained 777 bytes at a time
+  {
+    inflater.next_out = unpacked.data() + at;
+    inflater.avail_out = std::min<usize>(777, unpacked.size() - at);
+    result = inflate(&inflater, Z_NO_FLUSH);
+  }
+  check(result == Z_STREAM_END);
+  check(inflater.total_out == sample.size());
+  require(inflateEnd(&inflater) == Z_OK);
+  check(unpacked == sample);
+}
+
+test inflateOfDamagedData
+{
+  std::Vector<u8> sample = zlibSample(5000);
+  std::Vector<u8> packed(compressBound(sample.size()));
+  uLongf packedLength = packed.size();
+  require(compress2(packed.data(), &packedLength, sample.data(), sample.size(), 6) == Z_OK);
+  packed[packedLength - 1] ^= 0xff; // the Adler-32 at the end
+  std::Vector<u8> unpacked(sample.size());
+  uLongf unpackedLength = unpacked.size();
+  check(uncompress(unpacked.data(), &unpackedLength, packed.data(), packedLength) == Z_DATA_ERROR);
+  uLongf shortLength = unpacked.size();
+  uLong truncated = packedLength / 2;
+  check(uncompress2(unpacked.data(), &shortLength, packed.data(), &truncated) == Z_DATA_ERROR);
+}
+
+test gzFileWrittenAndRead
+{
+  std::String path = (std::filesystem::temp_directory_path() / "kpp-zlib-test.gz").string();
+  std::Vector<u8> sample = zlibSample(30000);
+  gzFile out = gzopen(path.c_str(), "wb9");
+  require(out != nullptr);
+  check(gzwrite(out, sample.data(), sample.size()) == i32(sample.size()));
+  check(gzputs(out, "the end\n") == 8);
+  require(gzclose(out) == Z_OK);
+
+  gzFile in = gzopen(path.c_str(), "rb");
+  require(in != nullptr);
+  std::Vector<u8> read(sample.size());
+  check(gzread(in, read.data(), read.size()) == i32(read.size()));
+  check(read == sample);
+  char line[16];
+  check(std::String(gzgets(in, line, 16)) == "the end\n");
+  check(gzseek(in, 10, 0) == 10); // (SEEK_SET)
+  check(gzgetc(in) == sample[10]);
+  require(gzclose(in) == Z_OK);
+  std::filesystem::remove(std::filesystem::path(path));
+}

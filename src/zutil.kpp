@@ -1,0 +1,140 @@
+/* zutil.h -- internal interface and configuration of the compression library
+ * Copyright (C) 1995-2026 Jean-loup Gailly, Mark Adler
+ * For conditions of distribution and use, see copyright notice in zlib.h
+ */
+
+/* WARNING: this file should *not* be used by applications. It is
+   part of the implementation of the compression library and is
+   subject to change. Applications should only use zlib.h.
+ */
+
+/* @(#) $Id$ */
+
+// macro written out at its uses: ZUTIL_H
+
+// macro written out at its uses: ZLIB_INTERNAL
+
+// macro written out at its uses: local
+/* since "static" is used to mean two completely different things in C, we
+   define "local" for the non-static meaning of "static", for readability
+   (compile with -Dlocal if your debugger can't find static symbols) */
+
+extern const char deflate_copyright[];
+extern const char inflate_copyright[];
+extern const char inflate9_copyright[];
+
+typedef unsigned char  uch;
+typedef uch  uchf;
+typedef unsigned short ush;
+typedef ush  ushf;
+typedef unsigned long  ulg;
+
+// macro written out at its uses: Z_U8
+
+extern  char * const z_errmsg[10]; /* indexed by 2-zlib_error */
+/* (size given to avoid silly warnings with Visual C++) */
+
+/* To be used only when the state is known to be valid */
+
+        /* common constants */
+/* default windowBits for decompression. MAX_WBITS is for compression only */
+
+/* default memLevel */
+
+/* The three kinds of block type */
+
+/* The minimum and maximum match lengths */
+
+        /* target dependencies */
+
+/* provide prototypes for these when building zlib without LFS */
+
+        /* common defaults */
+
+         /* functions */
+
+// macro written out at its uses: HAVE_MEMCPY
+// macro written out at its uses: zmemcpy
+// macro written out at its uses: zmemcmp
+
+/* Diagnostic functions */
+
+/* Reverse the bytes in a 32-bit value */
+
+/* zutil.c -- target dependent utility functions for the compression library
+ * Copyright (C) 1995-2026 Jean-loup Gailly
+ * For conditions of distribution and use, see copyright notice in zlib.h
+ */
+
+/* @(#) $Id$ */
+
+ extern "C" char * const z_errmsg[10] = {
+    ( char *)"need dictionary",     /* Z_NEED_DICT       2  */
+    ( char *)"stream end",          /* Z_STREAM_END      1  */
+    ( char *)"",                    /* Z_OK              0  */
+    ( char *)"file error",          /* Z_ERRNO         (-1) */
+    ( char *)"stream error",        /* Z_STREAM_ERROR  (-2) */
+    ( char *)"data error",          /* Z_DATA_ERROR    (-3) */
+    ( char *)"insufficient memory", /* Z_MEM_ERROR     (-4) */
+    ( char *)"buffer error",        /* Z_BUF_ERROR     (-5) */
+    ( char *)"incompatible version",/* Z_VERSION_ERROR (-6) */
+    ( char *)""
+};
+
+extern "C" const char *  zlibVersion(void) {
+    return "1.3.2";
+}
+
+extern "C" uLong  zlibCompileFlags(void) {
+    uLong flags;
+
+    flags = 0;
+    switch ((int)(sizeof(uInt))) {
+    case 2:
+    case 4:     flags += 1;
+    case 8:     flags += 2;
+    default:    flags += 3;
+    }
+    switch ((int)(sizeof(uLong))) {
+    case 2:
+    case 4:     flags += 1 << 2;
+    case 8:     flags += 2 << 2;
+    default:    flags += 3 << 2;
+    }
+    switch ((int)(sizeof(voidpf))) {
+    case 2:
+    case 4:     flags += 1 << 4;
+    case 8:     flags += 2 << 4;
+    default:    flags += 3 << 4;
+    }
+    switch ((int)(sizeof(long long))) {
+    case 2:
+    case 4:     flags += 1 << 6;
+    case 8:     flags += 2 << 6;
+    default:    flags += 3 << 6;
+    }
+    /*
+#if defined(ASMV) || defined(ASMINF)
+    flags += 1 << 9;
+#endif
+     */
+    return flags;
+}
+
+/* exported to allow conversion of error code to string for compress() and
+ * uncompress()
+ */
+extern "C" const char *  zError(int err) {
+    return z_errmsg[(err) < -6 || (err) > 2 ? 9 : 2 - (err)];
+}
+
+extern "C" voidpf  zcalloc(voidpf opaque, unsigned items, unsigned size) {
+    (void)opaque;
+    return sizeof(uInt) > 2 ? (voidpf)malloc(items * size) :
+                              (voidpf)calloc(items, size);
+}
+
+extern "C" void  zcfree(voidpf opaque, voidpf ptr) {
+    (void)opaque;
+    free(ptr);
+}

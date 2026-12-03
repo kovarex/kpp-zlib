@@ -1,0 +1,13 @@
+// The C headers this library imports, written once by kpp --convert from its files' #includes:
+// an import is the whole program's wherever it is written (design.md 5), so the files start with
+// their code. In the include order of the files (a Windows header may need another before it).
+
+extern "C" import "stdio.h";
+extern "C" import "string.h";
+extern "C" import "stdlib.h";
+extern "C" import "limits.h";
+extern "C" import "fcntl.h";
+extern "C" import "stddef.h";
+extern "C" import "errno.h";
+extern "C" import "stdarg.h";
+extern "C" import "sys/types.h";

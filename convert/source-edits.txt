@@ -1,0 +1,9 @@
+# Hand edits of zlib's C before the converter reads it (kpp's Converter/SourceEdits.inl): `@ FILE: why`, then the old
+# text's lines after `- ` and the new text's after `+ `; an old text the file no longer has is an error.
+
+@ libraries/zlib/gzguts.h: the gz functions call lseek, read, write and close, which unistd.h declares on Linux and FreeBSD. Upstream's configure and CMake make zconf.h include it there (HAVE_UNISTD_H), which also makes z_off_t off_t; the port keeps z_off_t long long on every platform, as zconf.h is shipped (include/zconf.h, which C code that calls the port includes), and gzguts.h includes unistd.h itself
+- #include <fcntl.h>
++ #include <fcntl.h>
++ #if !defined(_WIN32)
++ #  include <unistd.h>
++ #endif
