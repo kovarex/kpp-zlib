@@ -1,0 +1,42 @@
+zlib: 517 candidate sites; 40 chosen (seed 808)
+ 1 caught   inflate.kpp:1049  '>' -> '>='   if (copy > state->wnext) {
+ 2 caught   trees.kpp:437  '++' -> '--'   if (bits > max_length) bits = max_length, overflow++;
+ 3 caught   inffast.kpp:91  '- 1' -> '- 2'   dmask = (1U << state->distbits) - 1;
+ 4 caught   deflate.kpp:1682  '==' -> '!='   flush == Z_NO_FLUSH ||
+ 5 caught   trees.kpp:239  '>' -> '>='   } while (--len > 0);
+ 6 caught   gzread.kpp:592  '- 1' -> '- 2'   left = (unsigned)len - 1;
+ 7 caught   inflate.kpp:869  '- 1' -> '- 2'   len = state->lens[state->have - 1];
+ 8 caught   inflate.kpp:1249  '++' -> '--'   got++;
+ 9 survived trees.kpp:957  '>' -> '>='   if (s->level > 0) {
+10 caught   gzwrite.kpp:35  '!=' -> '=='   if (ret != Z_OK) {
+11 survived gzread.kpp:26  '>' -> '>='   if (get > max)
+12 caught   compress.kpp:64  '==' -> '!='   return err == Z_STREAM_END ? Z_OK : err;
+13 caught   gzwrite.kpp:342  '++' -> '--'   state->x.pos++;
+14 survived deflate.kpp:1045  '<' -> '<='   if (storelen < sourceLen)
+15 caught   inflate.kpp:873  '==' -> '!='   else if (here.val == 17) {
+16 caught   deflate.kpp:633  '<' -> '<='   strategy < 0 || strategy > Z_FIXED || (windowBits == 8 && wrap != 1)) {
+17 caught   deflate.kpp:1427  '==' -> '!='   if (s->wrap == 2) {
+18 caught   gzread.kpp:212  '==' -> '!='   if (state->junk == 1) {             /* trailing garbage is ok */
+19 caught   gzwrite.kpp:376  '==' -> '!='   return len && put == 0 ? -1 : (int)put;
+20 survived deflate.kpp:1095  '<' -> '<='   return bound < sourceLen ? (z_size_t)-1 : bound;
+21 caught   deflate.kpp:612  '==' -> '!='   if (strm->zalloc == (alloc_func)0) {
+22 caught   deflate.kpp:627  '>' -> '>='   else if (windowBits > 15) {
+23 caught   deflate.kpp:2055  '- 1' -> '- 2'   scan = s->window + s->strstart - 1;
+24 survived deflate.kpp:1773  '>' -> '>='   if (s->strm->avail_in > have && s->block_start >= (long)s->w_size) {
+25 caught   trees.kpp:929  '<=' -> '<'   for (n = 0; n <= 31; n++, block_mask >>= 1)
+26 survived compress.kpp:55  '>' -> '>='   stream.avail_in = sourceLen > (z_size_t)max ? max :
+27 caught   gzread.kpp:543  '==' -> '!='   if (state->x.have == (state->size << 1)) {
+28 caught   deflate.kpp:1949  '&&' -> '||'   if (hash_head != NIL && s->prev_length < s->max_lazy_match &&
+29 caught   inflate.kpp:1248  '==' -> '!='   if ((int)(buf[next]) == (got < 2 ? 0 : 0xff))
+30 caught   deflate.kpp:1449  '!=' -> '=='   return s->pending != 0 ? Z_OK : Z_STREAM_END;
+31 caught   deflate.kpp:2060  '&&' -> '||'   } while (prev == *++scan && prev == *++scan &&
+32 caught   inflate.kpp:547  '&&' -> '||'   if ((state->wrap & 2) && hold == 0x8b1f) {  /* gzip header */
+33 caught   inftrees.kpp:185  '==' -> '!='   if (left > 0 && (type == CODES || max != 1))
+34 caught   deflate.kpp:1199  '||' -> '&&'   if (s->strategy >= Z_HUFFMAN_ONLY || s->level < 2)
+35 caught   deflate.kpp:1768  '&&' -> '||'   s->strm->avail_in == 0 && (long)s->strstart == s->block_start)
+36 caught   inftrees.kpp:265  '>=' -> '>'   else if (work[sym] >= match) {
+37 caught   gzread.kpp:128  '!=' -> '=='   state->junk = state->junk != -1;
+38 caught   inflate.kpp:778  '!=' -> '=='   if ((hold & 0xffff) != ((hold >> 16) ^ 0xffff)) {
+39 caught   compress.kpp:50  '==' -> '!='   if (stream.avail_out == 0) {
+40 caught   inftrees.kpp:315  '<=' -> '<'   if (left <= 0) break;
+zlib: 34 caught, 6 survived, 0 did not build (of 40)

@@ -33,12 +33,20 @@ unchanged), this README, LICENSE and LICENSE-kpp. The repository also keeps:
 
 ## How src/ was made
 
-kpp 0.2.2125's converter (commit 7b7d2e99, its C rules: `kpp --convert --c-sources`) converted upstream's 15 `.c` and
-11 `.h` files three times, as zlib is built for Windows, Linux and FreeBSD (x86-64), and made the three one text,
-the code of one platform under `if constexpr (config::platform == ...)` and `when (...)`; then two passes, as kpp's
-programs/factorio/convert.cmd runs them on the game's libraries: each literal `0` that is a pointer written
-`nullptr` (15, in infback.kpp's `NEXT()`), and every name the unused checks report kept with `[[maybe_unused]]`
-(none). The configuration, `convert/`:
+kpp's [tools/ports/convert.py](https://github.com/kovarex/kpp/blob/master/tools/ports/README.md) made it from
+`upstream/` and `convert/`, with kpp 0.2.2125 (commit 7b7d2e99, the version build.kpp's `converter` names), run in
+kpp's repository:
+
+```
+python tools/ports/convert.py PORT --target linux --target windows-gnu=LLVM_MINGW/bin/clang
+```
+
+Its converter (its C rules: `kpp --convert --c-sources`) converted upstream's 15 `.c` and 11 `.h` files three times,
+as zlib is built for Windows, Linux and FreeBSD (x86-64), and made the three one text, the code of one platform under
+`if constexpr (config::platform == ...)` and `when (...)`; then two passes, from builds for Linux and for Windows
+(llvm-mingw's clang): each literal `0` that is a pointer written `nullptr` (15, in infback.kpp's `NEXT()`), and every
+name the unused checks report kept with `[[maybe_unused]]` (none). `--check` with the same targets makes it again and
+compares: this `src/` is what it gives. The configuration, `convert/`:
 
 - `defines.txt`: `verbose=-1`, and crc32.c's braids `N=5` and `W=8` (its defaults for 64-bit words).
 - `undefined.txt`: the names the `#if` lines test that no build of zlib defines here (other compilers and systems,
@@ -59,14 +67,48 @@ three format strings changed in `ZLIB_DEBUG` code, which no build here compiles.
   stream deflated and inflated in pieces, damaged streams, and the gz file functions. They pass on Linux, debug and
   release.
 - `tests/harness/run.sh`, the differential harness: `tests/harness/zlib.c` built once with upstream's C (`upstream/`)
-  and once converted to kpp with this port, run on the same files (upstream's and `tests/harness/inputs/`'s PNG
-  files); the two outputs must be the same bytes: zlib's constants and sizes, checksums of every length to 1,100
-  bytes, deflate at every level, strategy, window and memory level fed and drained in pieces with each flush, preset
-  dictionaries, the gz file functions, damaged streams, and each input file deflated and inflated. On Linux (clang
-  19, kpp 0.2.2125): the same 161 lines from C and kpp, with kpp's debug and release builds.
+  and once converted to kpp for the same platform with this port, run on the same files (upstream's and
+  `tests/harness/inputs/`'s PNG files); the two outputs must be the same bytes:
+  - zlib's constants and sizes, and checksums of every length to 1,100 bytes;
+  - deflate at every level, strategy, window and memory level, fed and drained in pieces with each flush, with
+    `deflateParams` in the middle, preset dictionaries and `deflateBound`, each stream inflated back in pieces;
+  - the gz file functions, damaged streams, and each input file deflated and inflated;
+  - the size of inflate's code tables after each call (`inflateCodesUsed()`, summed over the streams inflated in
+    pieces and the input files): a table larger than it needs decodes the same, and only its size shows it;
+  - the edge cases (`edges()` to `edges5()`): what `deflateInit2` and `inflateInit2` refuse; `deflateParams` from and
+    back to level 0, with the window slid while storing; deflate's flushes with nothing new; gzip headers whose name and
+    comment are longer than the caller's room, and `deflateSetHeader` on streams without a gzip wrapper; inflate with
+    `Z_BLOCK`; `inflateSync` before any header, after damage, and with no input left after each of a stream's first 400
+    bytes; a raw stream damaged in its block header 300 ways; streams whose distances are all 3, of 15-bit codes, and
+    with distances past a smaller window; literals whose codes deflate must shorten to 15 bits, several in one block;
+    the data type deflate tells for each kind of byte; dynamic blocks made by hand (one distance code of 1 bit, a code
+    length code of one symbol, a block of nothing but its end); a match back to a stream's first byte, decoded in a
+    later call; files `gzread` takes as they are (1 to 24,577 bytes, some nearly gzip), truncated gzip files and
+    `gzclose`'s results on them; gzip files of two members, a member followed by bytes that begin no member (trailing
+    garbage, which `gzread` takes as the end), by a lone header and by a damaged member, and `gzopen`'s `G` (gzip only);
+    a write failing at `gzclose`; a gzip file read through a descriptor that starts after other bytes; `gzread` on a
+    non-blocking pipe; and `adler32` where its sums reach 65,521.
 
-Not checked yet: the harness on Windows and FreeBSD, and planted bugs (how many changed lines of `src/` the harness
-catches).
+  On Linux (clang 19, kpp 0.2.2125): the same 592 lines from C and kpp, with kpp's debug and release builds.
+- Planted bugs, how much of the conversion the harness checks: kpp's
+  [tools/ports/plant.py](https://github.com/kovarex/kpp/blob/master/tools/ports/README.md#planted-bugs) changes one
+  operator at a time on a line of `src/` that the harness runs (517 such lines here) and runs the harness. Seed 808's
+  40 bugs (`python tools/ports/plant.py PORT 40 808`, in kpp's repository): 34 caught, 6 survived; seed 909's: 35
+  caught, 5 survived; each built. Their outputs are in `tests/harness/planted/`. The 11 survivors change nothing zlib
+  gives:
+  - a comparison whose two sides, when equal, give the same result either way (3, such as
+    `if (get > max) get = max;` made `>=`);
+  - `compressBound`'s and `deflateBound`'s tests of whether their sum wrapped (`bound < sourceLen` made `<=`), whose
+    two sides are never equal (3);
+  - adler32's and crc32's paths for long inputs not taken at the one length where they begin: the same sums (2);
+  - `s->level > 0` made `>=` in code that level 0 never runs (1);
+  - the window slid one call earlier or later when the input fills it exactly (2), which no stream showed: zlib's C
+    so changed, 120 streams each that go from level 6 to 0 and back.
+
+  The harness's edge cases and the code tables' size were written for the survivors of earlier samples, on other
+  seeds, and of these seeds' first runs.
+
+Not checked yet: the harness on Windows and FreeBSD.
 
 ## Known gaps
 

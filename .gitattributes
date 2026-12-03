@@ -1,0 +1,4 @@
+# Every file checked out as committed, whatever core.autocrlf says (Git for Windows sets it true): upstream's files
+# keep upstream.json's SHA-256s, kpp's tools/ports/convert.py --check compares the bytes the conversion writes, and a
+# release's tree hash is the same from every machine (kpp's tools/ports/README.md).
+* -text

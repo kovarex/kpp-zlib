@@ -23,10 +23,18 @@ done
 "$CC" -O2 -DNDEBUG -include unistd.h -w -I"$upstream" "$here/zlib.c" "$OUT"/c/*.o -o "$OUT/c-harness" || { echo "zlib: C driver build failed"; exit 1; }
 # kpp: the driver converted by C's rules, zlib's names written qualified (zlib::deflate), built with the port.
 cp "$here/zlib.c" "$OUT/driver/"
+# (converted for this host's platform, Linux or FreeBSD, with the predefined macros of the clang that builds the C:
+# the converter's default is Windows', whose long is 32 bits)
+case "$(uname -s)" in
+  Linux) platform=linux ;;
+  FreeBSD) platform=freebsd ;;
+  *) echo "zlib: the harness runs on Linux and FreeBSD"; exit 2 ;;
+esac
+"$CC" -dM -E -x c /dev/null > "$OUT/predefines.txt" || { echo "zlib: $CC -dM -E failed"; exit 1; }
 # (the converter gives a C file's main C linkage, which kpp refuses for a program's entry: the driver's main is kpp's;
 # and zconf.h's z_off64_t, which names z_off_t on Linux and FreeBSD, is written out at zlib's uses there, no alias of
 # the library: the driver's size of it is z_off_t's, as C's is there)
-"$KPP" --no-std --quiet --c-sources --convert-library zlib "$port/src" --convert "$OUT/converted" --ext .c "$OUT/driver" > "$OUT/convert.txt" 2>&1 || { echo "zlib: driver conversion failed"; tail -20 "$OUT/convert.txt"; exit 1; }
+"$KPP" --no-std --quiet --c-sources --convert-platform $platform --convert-predefines "$OUT/predefines.txt" --convert-library zlib "$port/src" --convert "$OUT/converted" --ext .c "$OUT/driver" > "$OUT/convert.txt" 2>&1 || { echo "zlib: driver conversion failed"; tail -20 "$OUT/convert.txt"; exit 1; }
 sed -i 's/^extern "C" int main(/int main(/; s/sizeof(z_off64_t)/sizeof(zlib::z_off_t)/' "$OUT/converted/driver/zlib.kpp"
 "$KPP" --quiet --zero-null-warnings ${RELEASE:+--release} --library-root zlib "$port/src" --exe "$OUT/kpp-harness" "$OUT/converted" > "$OUT/kpp-build.txt" 2>&1 || { echo "zlib: kpp build failed"; head -30 "$OUT/kpp-build.txt"; exit 1; }
 (cd "$OUT/run-c" && "$OUT/c-harness" "$OUT/inputs.txt" > "$OUT/c-output.txt" 2> "$OUT/c-errors.txt"); cexit=$?
