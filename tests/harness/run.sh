@@ -33,9 +33,10 @@ esac
 "$CC" -dM -E -x c /dev/null > "$OUT/predefines.txt" || { echo "zlib: $CC -dM -E failed"; exit 1; }
 # (the converter gives a C file's main C linkage, which kpp refuses for a program's entry: the driver's main is kpp's;
 # and zconf.h's z_off64_t, which names z_off_t on Linux and FreeBSD, is written out at zlib's uses there, no alias of
-# the library: the driver's size of it is z_off_t's, as C's is there)
+# the library: the driver's size of it is z_off_t's, as C's is there; kpp 0.2.2125's converter writes it
+# `sizeof(z_off64_t)`, today's `sizeof(zlib::z_off64_t)`)
 "$KPP" --no-std --quiet --c-sources --convert-platform $platform --convert-predefines "$OUT/predefines.txt" --convert-library zlib "$port/src" --convert "$OUT/converted" --ext .c "$OUT/driver" > "$OUT/convert.txt" 2>&1 || { echo "zlib: driver conversion failed"; tail -20 "$OUT/convert.txt"; exit 1; }
-sed -i 's/^extern "C" int main(/int main(/; s/sizeof(z_off64_t)/sizeof(zlib::z_off_t)/' "$OUT/converted/driver/zlib.kpp"
+sed -i 's/^extern "C" int main(/int main(/; s/sizeof(\(zlib::\)\?z_off64_t)/sizeof(zlib::z_off_t)/' "$OUT/converted/driver/zlib.kpp"
 "$KPP" --quiet --zero-null-warnings ${RELEASE:+--release} --library-root zlib "$port/src" --exe "$OUT/kpp-harness" "$OUT/converted" > "$OUT/kpp-build.txt" 2>&1 || { echo "zlib: kpp build failed"; head -30 "$OUT/kpp-build.txt"; exit 1; }
 (cd "$OUT/run-c" && "$OUT/c-harness" "$OUT/inputs.txt" > "$OUT/c-output.txt" 2> "$OUT/c-errors.txt"); cexit=$?
 (cd "$OUT/run-kpp" && "$OUT/kpp-harness" "$OUT/inputs.txt" > "$OUT/kpp-output.txt" 2> "$OUT/kpp-errors.txt"); kexit=$?
